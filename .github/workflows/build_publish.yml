@@ -89,17 +89,18 @@ jobs:
           echo "${{ secrets.JH_API_SECRET_CONFIG }}" > lib/src/config/jh_api_secret_config.dart
       # Setup Flutter
       - name: Setup Flutter
-        if: matrix.target != 'Linux-arm64-deb'
+        if: matrix.target != 'Linux-arm64-deb' && matrix.target != 'Windows'
         uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
-      # Flutter's Linux release archive only ships an x64 SDK.
-      - name: Setup Flutter from release tag (Linux arm64)
-        if: matrix.target == 'Linux-arm64-deb'
+      # No Linux arm64 SDK archive; the Windows runner lacks unzip.
+      - name: Setup Flutter from release tag
+        if: matrix.target == 'Linux-arm64-deb' || matrix.target == 'Windows'
+        shell: bash
         run: |
-          git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          git clone -c core.longpaths=true --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
       # Output Flutter Version
       - name: Output Flutter Version
