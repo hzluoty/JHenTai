@@ -168,11 +168,7 @@ jobs:
       - name: Build Rust for Android
         if: matrix.target == 'Android'
         run: |
-          ndk="$ANDROID_HOME/ndk/28.2.13676358"
-          if [ ! -d "$ndk" ]; then
-            sdkmanager 'ndk;28.2.13676358'
-          fi
-          export PATH="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          export PATH="${ANDROID_NDK_LATEST_HOME:?}/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=aarch64-linux-android24-clang
           export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER=armv7a-linux-androideabi24-clang
           export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER=x86_64-linux-android24-clang
