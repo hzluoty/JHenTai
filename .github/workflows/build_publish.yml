@@ -62,7 +62,7 @@ jobs:
       arch: ${{ steps.get_version.outputs.arch}}
     runs-on: ${{ matrix.os }}
     env:
-      FLUTTER_VERSION: 3.44.8
+      FLUTTER_VERSION: 3.47.9
     steps:
       # Checkout branch
       - name: Checkout
@@ -89,11 +89,18 @@ jobs:
           echo "${{ secrets.JH_API_SECRET_CONFIG }}" > lib/src/config/jh_api_secret_config.dart
       # Setup Flutter
       - name: Setup Flutter
+        if: matrix.target != 'Linux-arm64-deb'
         uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: 'master'
+          channel: stable
           cache: true
+      # Flutter's Linux release archive only ships an x64 SDK.
+      - name: Setup Flutter from release tag (Linux arm64)
+        if: matrix.target == 'Linux-arm64-deb'
+        run: |
+          git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
       # Output Flutter Version
       - name: Output Flutter Version
         run: flutter --version
@@ -117,7 +124,7 @@ jobs:
       - name: Flutter Pub Get
         run: |
           git config --global core.longpaths true
-          flutter pub get
+          flutter pub get --enforce-lockfile
       # Xcodebuild
       - name: Build Xcode
         if: matrix.target == 'iOS' || matrix.target == 'macOS'
@@ -162,7 +169,7 @@ jobs:
         if: matrix.target == 'Linux-x64-deb'
         run: |
           cargo test --manifest-path rust/crates/ffi/Cargo.toml --release --locked
-          flutter test --no-pub
+          LD_LIBRARY_PATH="$(pkg-config --variable=libdir sqlite3)" flutter test --no-pub --reporter expanded
           flutter test --no-pub --dart-define=JH_RUST=true --dart-define=EXPECT_MISSING_LIBRARY=true test/native_compute_test.dart
           LD_LIBRARY_PATH="$PWD/rust/crates/ffi/target/release" flutter test --no-pub --dart-define=JH_RUST=true test/native_compute_test.dart
       - name: Build Rust for Android

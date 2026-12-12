@@ -1,3 +1,4 @@
+import 'package:collection/collection.dart';
 import 'package:drift/drift.dart';
 import 'package:jhentai/src/database/database.dart';
 
@@ -38,11 +39,25 @@ class TagDao {
     return (appDb.select(appDb.tag)..where((tag) => tag.key.like(pattern) | tag.tagName.like(pattern) | tag.intro.like(pattern))).get();
   }
 
-  static Future<int> insertTag(TagData tag) {
-    return appDb.into(appDb.tag).insert(tag);
+  static Future<Map<(String, String), TagData>> translationsForKeys(Iterable<String> keys) async {
+    final translations = <(String, String), TagData>{};
+    for (final batch in keys.toSet().slices(200)) {
+      final rows = await (appDb.select(appDb.tag)..where((tag) => tag.key.isIn(batch))).get();
+      for (final row in rows) {
+        translations[(row.namespace, row.key)] = row;
+      }
+    }
+    return translations;
   }
 
-  static Future<int> deleteAllTags() {
-    return appDb.delete(appDb.tag).go();
+  static Future<void> replaceTags(List<TagData> tags) {
+    return appDb.transaction(() async {
+      await appDb.delete(appDb.tag).go();
+      for (final rows in tags.slices(1000)) {
+        await appDb.batch((batch) => batch.insertAll(appDb.tag, rows));
+        // NativeDatabase runs on this isolate; let pending events run between batches.
+        await Future<void>.delayed(Duration.zero);
+      }
+    });
   }
 }

@@ -31,7 +31,6 @@
 .pub/
 /build/
 /rust/crates/ffi/target/
-pubspec.lock
 
 # Web related
 

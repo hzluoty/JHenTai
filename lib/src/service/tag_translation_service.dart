@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:get/get.dart';
 import 'package:jhentai/src/database/dao/tag_count_dao.dart';
 import 'package:jhentai/src/database/dao/tag_dao.dart';
@@ -89,7 +90,7 @@ class TagTranslationService with JHLifeCircleBeanErrorCatch implements JHLifeCir
           url: downloadUrl,
           path: savePath,
           receiveTimeout: 10 * 60 * 1000,
-          onReceiveProgress: (count, total) => downloadProgress.value = (count / 1024 / 1024).toStringAsFixed(2) + ' MB',
+          onReceiveProgress: (count, total) => downloadProgress.value = '${(count / 1024 / 1024).toStringAsFixed(2)} MB',
         ),
         maxAttempts: 5,
         onRetry: (error) => log.warning('Download tag translation data failed, retry.'),
@@ -103,37 +104,30 @@ class TagTranslationService with JHLifeCircleBeanErrorCatch implements JHLifeCir
 
     log.info('Tag translation data downloaded');
 
-    /// format
-    String json = io.File(savePath).readAsStringSync();
-    final parsed = parseTranslations(json, timeStamp.value);
-    final newTimeStamp = parsed.timestamp;
-    if (newTimeStamp == timeStamp.value) {
-      log.info('Tag translation data is up to date, timestamp: $timeStamp');
-      loadingState.value = LoadingState.success;
-      io.File(savePath).delete();
+    final previous = timeStamp.value;
+    final String newTimeStamp;
+    try {
+      final parsed = await compute(
+        (source) => parseTranslations(io.File(source.path).readAsStringSync(), source.timestamp),
+        (path: savePath, timestamp: previous),
+      );
+      newTimeStamp = parsed.timestamp;
+      if (newTimeStamp == previous) {
+        log.info('Tag translation data is up to date, timestamp: $previous');
+        loadingState.value = LoadingState.success;
+        io.File(savePath).delete();
+        return;
+      }
+
+      timeStamp.value = null;
+      await TagDao.replaceTags(parsed.tags);
+    } catch (e, stack) {
+      log.error('Import tag translation data failed', e, stack);
+      timeStamp.value = previous;
+      loadingState.value = LoadingState.error;
+      await localConfigService.write(configKey: ConfigEnum.tagTranslationServiceLoadingState, value: loadingState.value.index.toString());
       return;
     }
-    final tagList = parsed.tags;
-
-    /// save
-    timeStamp.value = null;
-    await appDb.transaction(() async {
-      await TagDao.deleteAllTags();
-      for (TagData tag in tagList) {
-        await TagDao.insertTag(
-          TagData(
-            namespace: tag.namespace,
-            key: tag.key,
-            translatedNamespace: tag.translatedNamespace,
-            tagName: tag.tagName,
-            fullTagName: tag.fullTagName,
-            intro: tag.intro,
-            links: tag.links,
-          ),
-        );
-      }
-    });
-
     timeStamp.value = newTimeStamp;
     loadingState.value = LoadingState.success;
 
@@ -153,20 +147,21 @@ class TagTranslationService with JHLifeCircleBeanErrorCatch implements JHLifeCir
     if (timestamp == current) {
       return (timestamp: timestamp, tags: <TagData>[]);
     }
+    final namePattern = RegExp(r'.*>(.+)<.*');
     List<TagData> tagList = [];
     for (final data in dataList) {
       String namespace = data['namespace'];
+      final translatedNamespace = EHNamespace.findNameSpaceFromDescOrAbbr(namespace)?.chineseDesc;
       Map tags = data['data'] as Map;
       tags.forEach((key, value) {
-        String _key = key as String;
-        String tagName = RegExp(r'.*>(.+)<.*').firstMatch((value['name']))!.group(1)!;
         String fullTagName = value['name'];
+        String tagName = namePattern.firstMatch(fullTagName)!.group(1)!;
         String intro = value['intro'];
         String links = value['links'];
         tagList.add(TagData(
           namespace: namespace,
-          key: _key,
-          translatedNamespace: EHNamespace.findNameSpaceFromDescOrAbbr(namespace)?.chineseDesc,
+          key: key as String,
+          translatedNamespace: translatedNamespace,
           tagName: tagName,
           fullTagName: fullTagName,
           intro: intro,
@@ -183,17 +178,12 @@ class TagTranslationService with JHLifeCircleBeanErrorCatch implements JHLifeCir
       return;
     }
 
-    List<Future> futures = [];
-
-    tags.forEach((namespace, tags) {
-      for (GalleryTag tag in tags) {
-        futures.add(
-          getTagTranslation(namespace, tag.tagData.key).then((TagData? value) => tag.tagData = value ?? tag.tagData),
-        );
+    final translations = await TagDao.translationsForKeys(tags.values.expand((group) => group).map((tag) => tag.tagData.key));
+    tags.forEach((namespace, group) {
+      for (final tag in group) {
+        tag.tagData = translations[(namespace, tag.tagData.key)] ?? tag.tagData;
       }
     });
-
-    await Future.wait(futures);
   }
 
   Future<List<TagData>> translateTagDatasIfNeeded(List<TagData> tags) async {
@@ -201,9 +191,8 @@ class TagTranslationService with JHLifeCircleBeanErrorCatch implements JHLifeCir
       return [];
     }
 
-    List<Future<TagData>> futures = tags.map((tag) => getTagTranslation(tag.namespace, tag.key).then((value) => value ?? tag)).toList();
-    List<TagData> translatedTagDatas = await Future.wait(futures);
-    return translatedTagDatas.toList();
+    final translations = await TagDao.translationsForKeys(tags.map((tag) => tag.key));
+    return [for (final tag in tags) translations[(tag.namespace, tag.key)] ?? tag];
   }
 
   Future<TagData?> getTagTranslation(String namespace, String key) async {
