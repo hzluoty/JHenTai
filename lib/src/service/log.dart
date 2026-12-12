@@ -131,19 +131,14 @@ class LogService with JHLifeCircleBeanErrorCatch implements JHLifeCircleBean {
     }
   }
 
-  Future<void> _initLogDir() async {
-    if (logDirPath == null) {
-      logDirPath = path.join(pathService.getVisibleDir().path, 'logs');
-      if (!await Directory(logDirPath!).exists()) {
-        await Directory(logDirPath!).create();
-      }
-    }
-  }
-
   Future<void> _initLogger() async {
     _consoleLogger ??= Logger(printer: devPrinter);
 
-    await _initLogDir();
+    if (_verboseFileLogger == null) {
+      // Concurrent startup messages must all wait for the directory, even after clear().
+      final dir = logDirPath ??= path.join(pathService.getVisibleDir().path, 'logs');
+      await Directory(dir).create(recursive: true);
+    }
     String fileName = DateFormat('yyyy-MM-dd_HH-mm-ss').format(DateTime.now());
 
     _verboseFileLogger ??= Logger(

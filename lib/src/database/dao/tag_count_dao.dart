@@ -12,7 +12,8 @@ class TagCountDao {
           batch.insertAll(appDb.tagCount, tagCountData.skip(i).take(_batchSize).toList());
         });
 
-        await Future.delayed(const Duration(milliseconds: 10));
+        // Yield to the UI without adding 10 ms per 200 rows to the transaction.
+        await Future<void>.delayed(Duration.zero);
       }
     });
   }
