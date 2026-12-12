@@ -16,7 +16,6 @@ import '../../database/database.dart';
 import '../../mixin/update_global_gallery_status_logic_mixin.dart';
 import '../../model/gallery_image.dart';
 import '../../model/read_page_info.dart';
-import '../../native/compute.dart';
 import '../../routes/routes.dart';
 import '../../service/archive_download_service.dart';
 import '../../service/gallery_download/download_path_resolver.dart';
@@ -220,8 +219,7 @@ class DownloadSearchLogic extends GetxController with UpdateGlobalGalleryStatusL
       }
     }
 
-    return NativeOp.search.select(items, () => [query, [for (final item in items) searchable(item).toList()]]) ??
-        items.where((item) => searchable(item).any((field) => field.contains(query))).toList();
+    return items.where((item) => searchable(item).any((field) => field.contains(query))).toList();
   }
 
   Future<void> toggleSearchType() async {

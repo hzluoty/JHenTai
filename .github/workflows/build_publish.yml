@@ -1,10 +1,10 @@
 name: Build & Release
 
-# Trigger on push to master branch or with a tag
 on:
   push:
     branches:
       - 'master'
+      - 'rust-acceleration'
     tags:
       - v*
 
@@ -129,12 +129,72 @@ jobs:
         run: |
           echo "version=$(head -n 5 pubspec.yaml | tail -n 1 | cut -d ' ' -f 2)" >> $GITHUB_OUTPUT
           echo "arch=$(echo $RUNNER_ARCH | tr '[:upper:]' '[:lower:]')" >> $GITHUB_OUTPUT
+      - name: Set up Rust
+        shell: bash
+        run: |
+          rustup toolchain install 1.99.0 --profile minimal --no-self-update
+          rustup override set 1.99.0
+      - name: Build native library
+        if: matrix.target != 'Android'
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            if [ "${{ matrix.target }}" = iOS ]; then
+              targets="aarch64-apple-ios"
+              config=ios/Flutter/Release.xcconfig
+            else
+              targets="aarch64-apple-darwin x86_64-apple-darwin"
+              config=macos/Runner/Configs/Release.xcconfig
+            fi
+            archives=()
+            for target in $targets; do
+              rustup target add "$target"
+              cargo rustc --manifest-path rust/crates/ffi/Cargo.toml --locked --release --lib --target "$target" --crate-type staticlib
+              archives+=("rust/crates/ffi/target/$target/release/libjhentai_ffi.a")
+            done
+            lipo -create "${archives[@]}" -output "$RUNNER_TEMP/libjhentai_ffi.a"
+            # Dart looks up these two symbols by name; keep them through dead code stripping.
+            printf '\nOTHER_LDFLAGS = $(inherited) "%s/libjhentai_ffi.a" -Wl,-u,_jh_compute_v1,-u,_jh_free_v1,-export_dynamic\n' "$RUNNER_TEMP" >> "$config"
+          else
+            cargo build --manifest-path rust/crates/ffi/Cargo.toml --release --locked
+          fi
+      - name: Check Rust, Dart and missing-library fallback
+        if: matrix.target == 'Linux-x64-deb'
+        run: |
+          cargo test --manifest-path rust/crates/ffi/Cargo.toml --release --locked
+          flutter test --no-pub
+          flutter test --no-pub --dart-define=JH_RUST=true --dart-define=EXPECT_MISSING_LIBRARY=true test/native_compute_test.dart
+          LD_LIBRARY_PATH="$PWD/rust/crates/ffi/target/release" flutter test --no-pub --dart-define=JH_RUST=true test/native_compute_test.dart
+      - name: Build Rust for Android
+        if: matrix.target == 'Android'
+        run: |
+          ndk="$ANDROID_HOME/ndk/28.2.13676358"
+          if [ ! -d "$ndk" ]; then
+            sdkmanager 'ndk;28.2.13676358'
+          fi
+          export PATH="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=aarch64-linux-android24-clang
+          export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER=armv7a-linux-androideabi24-clang
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER=x86_64-linux-android24-clang
+          build_abi() {
+            rustup target add "$1"
+            cargo build --manifest-path rust/crates/ffi/Cargo.toml --locked --release --target "$1"
+            install -Dm755 "rust/crates/ffi/target/$1/release/libjhentai_ffi.so" "android/app/src/release/jniLibs/$2/libjhentai_ffi.so"
+          }
+          build_abi aarch64-linux-android arm64-v8a
+          build_abi armv7-linux-androideabi armeabi-v7a
+          build_abi x86_64-linux-android x86_64
       # Build Android .apk
       - name: Build Android
         if: matrix.target == 'Android'
         run: |
-          flutter build apk -t lib/src/main.dart --release --split-per-abi
+          flutter build apk -t lib/src/main.dart --release --split-per-abi --dart-define=JH_RUST=true
           cd build/app/outputs/apk/release
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            unzip -p "app-$abi-release.apk" "lib/$abi/libjhentai_ffi.so" > "$RUNNER_TEMP/$abi.so"
+            nm -D --defined-only "$RUNNER_TEMP/$abi.so" | grep ' T jh_compute_v1$'
+            nm -D --defined-only "$RUNNER_TEMP/$abi.so" | grep ' T jh_free_v1$'
+          done
           mv app-arm64-v8a-release.apk JHenTai-${{ steps.get_version.outputs.version }}-arm64-v8a.apk
           mv app-armeabi-v7a-release.apk JHenTai-${{ steps.get_version.outputs.version }}-armeabi-v7a.apk
           mv app-x86_64-release.apk JHenTai-${{ steps.get_version.outputs.version }}-x64.apk
@@ -146,8 +206,10 @@ jobs:
           cd ios
           pod update
           cd ..
-          flutter build ios -t lib/src/main.dart --release --no-codesign
+          flutter build ios -t lib/src/main.dart --release --no-codesign --dart-define=JH_RUST=true
           sh thin-payload.sh build/ios/iphoneos/*.app
+          nm -gU build/ios/iphoneos/*.app/Runner | grep ' _jh_compute_v1$'
+          nm -gU build/ios/iphoneos/*.app/Runner | grep ' _jh_free_v1$'
           cd build
           mkdir -p Payload
           mv ios/iphoneos/*.app Payload
@@ -160,17 +222,23 @@ jobs:
           cd macos
           pod update
           cd ..
-          sh dmg.sh
+          sh dmg.sh --dart-define=JH_RUST=true
+          binary=build/macos/Build/Products/Release/jhentai.app/Contents/MacOS/jhentai
+          for arch in $(lipo -archs "$binary"); do
+            nm -arch "$arch" -gU "$binary" | grep ' _jh_compute_v1$'
+            nm -arch "$arch" -gU "$binary" | grep ' _jh_free_v1$'
+          done
       # Build Windows .zip
       - name: Build Windows
         if: matrix.target == 'Windows'
         run: |
-          flutter build windows -t lib/src/main.dart --release
+          flutter build windows -t lib/src/main.dart --release --dart-define=JH_RUST=true
           $DestDir = "build\windows\JHenTai_${{ steps.get_version.outputs.version }}"
           $SrcDir = "build\windows\x64\runner\Release"
           New-Item -Path $DestDir -ItemType Directory
           Copy-Item $SrcDir\* -Recurse $DestDir
           Copy-Item -Filter *.dll -Path windows\* -Destination $DestDir -Force
+          Copy-Item rust\crates\ffi\target\release\jhentai_ffi.dll -Destination $DestDir -ErrorAction Stop
           Compress-Archive $DestDir build\windows\JHenTai_${{ steps.get_version.outputs.version }}_Windows.zip
       # Build Linux .deb
       - name: Build Linux deb
@@ -181,7 +249,7 @@ jobs:
           sudo apt-get install -y ninja-build libfuse2 webkit2gtk-4.1
           
           # Compile
-          flutter build linux --release -t lib/src/main.dart
+          flutter build linux --release -t lib/src/main.dart --dart-define=JH_RUST=true
 
           # Build debian package
           mkdir -p build/linux/JHenTai-${{ steps.get_version.outputs.version }}-Linux-${{ steps.get_version.outputs.arch }}
@@ -190,6 +258,7 @@ jobs:
           mkdir -p usr/share/applications
           mkdir -p usr/share/icons/hicolor/512x512/apps
           cp -r ../${{ steps.get_version.outputs.arch }}/release/bundle/* opt/jhentai
+          cp ../../../rust/crates/ffi/target/release/libjhentai_ffi.so opt/jhentai/lib/
           cp -r ../../../linux/assets/DEBIAN .
           chmod 0755 DEBIAN/postinst
           chmod 0755 DEBIAN/postrm

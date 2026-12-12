@@ -50,13 +50,16 @@ void main() {
     FileUtil.sortNaturally(overflow, (s) => s);
     expectOutcome(NativeOutcome.rejected);
     expect(overflow.first, 'p2');
+    final unpaired = ['\ufffd', '\ud801', '\ud800'];
+    FileUtil.sortNaturally(unpaired, (s) => s);
+    expectOutcome(NativeOutcome.rejected);
+    expect(unpaired, ['\ud800', '\ud801', '\ufffd']);
   });
 
   test('tag ranking keeps grapheme operators, UTF-16 offsets, tie order and prior matches', () {
     const tag = TagData(namespace: 'artist', key: '😀ab', tagName: 'ab', translatedNamespace: '作者', intro: 'ab');
     const other = TagData(namespace: 'group', key: 'ab', translatedNamespace: '团队');
     final ranked = TagTranslationService.rankTags('-a:ab', 0, 5, 'artist', 'ab', [other, tag], null, {other});
-    expectOutcome();
     final row = ranked.single;
     expect(row.tagData, same(tag));
     expect(row.keyMatch, (start: 2, end: 4));
@@ -67,27 +70,24 @@ void main() {
     final tags = List.generate(55, (i) => TagData(namespace: 'artist', key: 'ab$i'));
     final counts = [for (var i = 0; i < 55; i++) TagCountData(namespaceWithKey: 'artist:ab$i', count: i % 3)];
     final byCount = TagTranslationService.rankTags('ab', 0, 2, null, 'ab', tags, counts, {});
-    expectOutcome();
     final expected = List.generate(55, (i) => i)..sort((a, b) => (b % 3).compareTo(a % 3));
     expect(byCount.map((m) => m.tagData), expected.map((i) => tags[i]));
+    expect(NativeOp.takeOutcome(), isNull);
   });
 
   test('translation imports keep source order and full metadata, including timestamp short-circuit', () {
     const source = '''{"head":{"committer":{"when":"v1"}},"data":[{"namespace":"artist","data":{
       "z":{"name":"<b>first</b><i>末</i>","intro":"i","links":"l"},"a":{"name":"<a>two</a>","intro":"","links":""}}}]}''';
     final parsed = TagTranslationService.parseTranslations(source, null);
-    expectOutcome();
     expect(parsed.timestamp, 'v1');
     expect(parsed.tags.map((tag) => tag.key), ['z', 'a']);
     expect(parsed.tags.first,
         const TagData(namespace: 'artist', key: 'z', translatedNamespace: '作者', tagName: '末', fullTagName: '<b>first</b><i>末</i>', intro: 'i', links: 'l'));
     expect(TagTranslationService.parseTranslations(source, 'v1').tags, isEmpty);
-    expectOutcome();
     expect(() => TagTranslationService.parseTranslations('{', null), throwsFormatException);
-    expectOutcome(NativeOutcome.rejected);
     final unpaired = TagTranslationService.parseTranslations(source.replaceFirst('末', '\ud800'), null);
     expect(unpaired.tags.first.tagName, '\ud800');
-    expectOutcome(NativeOutcome.rejected);
+    expect(NativeOp.takeOutcome(), isNull);
   });
 
   test('gzip counts keep the five-use threshold and replay nonstandard CSV in Dart', () async {
@@ -117,15 +117,11 @@ void main() {
       ('ab', '', [])
     ];
     expect(DownloadSearchLogic.searchText(items, 'ab', (item) => item), items);
-    expectOutcome();
     expect(DownloadSearchLogic.searchText(items, '小猫', (item) => item), items.take(2));
-    expectOutcome();
     expect(DownloadSearchLogic.searchText(items, '作者:小猫', (item) => item), [items.first]);
-    expectOutcome();
     expect(DownloadSearchLogic.searchText(['\ud801', '\ufffd'], '\ud800', (s) => (s, null, <TagData>[])), isEmpty);
-    expectOutcome(NativeOutcome.rejected);
     expect(DownloadSearchLogic.searchText(items, 'abc', (item) => item), isEmpty);
-    expectOutcome();
+    expect(NativeOp.takeOutcome(), isNull);
   });
 
   test('blocks require all rules within a group, handle missing values and keep Dart regex', () async {

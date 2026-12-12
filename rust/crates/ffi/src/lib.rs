@@ -5,7 +5,6 @@ mod filter;
 mod import;
 mod natural;
 mod pages;
-mod ranking;
 
 use std::ffi::{CString, c_char};
 use std::panic::catch_unwind;
@@ -15,12 +14,9 @@ use std::slice;
 fn compute(op: u32, input: &[u8]) -> Option<Vec<u8>> {
     match op {
         1 => natural::sort(input),
-        2 => ranking::rank(input),
         3 => pages::image(input),
         4 => pages::thumbnails(input),
-        5 => import::translations(input),
         6 => import::counts(input),
-        7 => filter::search(input),
         8 => filter::unblocked(input),
         _ => None,
     }

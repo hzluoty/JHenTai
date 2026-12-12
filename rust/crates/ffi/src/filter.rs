@@ -1,16 +1,5 @@
 use serde::Deserialize;
 
-pub fn search(input: &[u8]) -> Option<Vec<u8>> {
-    let (term, rows): (String, Vec<Vec<String>>) = serde_json::from_slice(input).ok()?;
-    let matches: Vec<_> = rows
-        .iter()
-        .enumerate()
-        .filter(|(_, fields)| fields.iter().any(|s| s.contains(&term)))
-        .map(|(i, _)| i)
-        .collect();
-    serde_json::to_vec(&matches).ok()
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum Pattern {
@@ -78,14 +67,6 @@ pub fn unblocked(input: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn search_does_not_cross_fields_or_fold_case() {
-        assert_eq!(
-            search(br#"["ab",[["a","b"],["AB"],["cab"]]]"#).unwrap(),
-            b"[2]"
-        );
-    }
 
     #[test]
     fn and_within_or_between_groups_and_empty_attributes() {

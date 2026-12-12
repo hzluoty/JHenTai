@@ -5,21 +5,22 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
-// Only internal benchmark builds opt in. A missing or incompatible library is a Dart-only build.
-const _enabled = bool.fromEnvironment('JH_RUST') && !bool.fromEnvironment('dart.vm.product');
+// Only builds that bundle the accelerator opt in. Missing symbols still fall back to Dart.
+const _enabled = bool.fromEnvironment('JH_RUST');
 final _bindings = _enabled ? _load() : null;
 
 ({Pointer<Utf8> Function(int, Pointer<Uint8>, int) run, void Function(Pointer<Utf8>) free})? _load() {
   try {
-    // This experiment only ships a cdylib, not an iOS framework.
-    if (Platform.isIOS) {
-      return null;
+    final DynamicLibrary library;
+    if (Platform.isIOS || Platform.isMacOS) {
+      library = DynamicLibrary.executable();
+    } else if (Platform.isWindows) {
+      library = DynamicLibrary.open('${File(Platform.resolvedExecutable).parent.path}/jhentai_ffi.dll');
+    } else if (Platform.isLinux && const bool.fromEnvironment('dart.vm.product')) {
+      library = DynamicLibrary.open('${File(Platform.resolvedExecutable).parent.path}/lib/libjhentai_ffi.so');
+    } else {
+      library = DynamicLibrary.open('libjhentai_ffi.so');
     }
-    final library = DynamicLibrary.open(Platform.isWindows
-        ? 'jhentai_ffi.dll'
-        : Platform.isMacOS
-            ? 'libjhentai_ffi.dylib'
-            : 'libjhentai_ffi.so');
     return (
       run: library.lookupFunction<Pointer<Utf8> Function(Uint32, Pointer<Uint8>, Size), Pointer<Utf8> Function(int, Pointer<Uint8>, int)>('jh_compute_v1'),
       free: library.lookupFunction<Void Function(Pointer<Utf8>), void Function(Pointer<Utf8>)>('jh_free_v1'),
@@ -33,12 +34,9 @@ enum NativeOutcome { disabled, unavailable, unsupported, sizeLimit, rejected, pa
 
 enum NativeOp {
   natural(1),
-  ranking(2),
   image(3),
   thumbnails(4),
-  translations(5),
   counts(6),
-  search(7),
   unblocked(8);
 
   const NativeOp(this.code);

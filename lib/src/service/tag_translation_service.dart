@@ -20,7 +20,6 @@ import 'package:retry/retry.dart';
 import '../database/database.dart';
 import '../enum/config_enum.dart';
 import '../model/gallery_tag.dart';
-import '../native/compute.dart';
 import 'jh_service.dart';
 import 'log.dart';
 
@@ -146,18 +145,6 @@ class TagTranslationService with JHLifeCircleBeanErrorCatch implements JHLifeCir
   }
 
   static ({String timestamp, List<TagData> tags}) parseTranslations(String json, String? current) {
-    final native = NativeOp.translations.tryRun(() => json.length > 16 * 1024 * 1024 ? null : [current, json], (result) {
-      final String timestamp = result[0];
-      final tags = <TagData>[
-        for (final row in result[1])
-          TagData(namespace: row[0], key: row[1], tagName: row[2], fullTagName: row[3], intro: row[4], links: row[5],
-              translatedNamespace: EHNamespace.findNameSpaceFromDescOrAbbr(row[0])?.chineseDesc),
-      ];
-      return (timestamp: timestamp, tags: tags);
-    });
-    if (native != null) {
-      return native;
-    }
     final Map dataMap = jsonDecode(json);
     final Map head = dataMap['head'] as Map;
     final Map committer = head['committer'] as Map;
@@ -317,20 +304,6 @@ class TagTranslationService with JHLifeCircleBeanErrorCatch implements JHLifeCir
         keyMatch: keyIndex != -1 ? (start: keyIndex, end: keyIndex + sKey.length) : null,
         tagNameMatch: tagNameIndex != -1 ? (start: tagNameIndex, end: tagNameIndex + sKey.length) : null,
       );
-    }
-
-    final ranked = NativeOp.ranking.tryRun(() {
-      if (sNamespace != null && tags.any((tag) => tag.translatedNamespace == null)) {
-        return null;
-      }
-      return [
-        sKey, lower,
-        [for (final tag in tags) [tag.namespace, tag.key, tag.tagName, counts == null ? tag.intro : null, weight(tag), seen.contains(tag)]],
-        counts?.map((c) => [c.namespaceWithKey, c.count]).toList(),
-      ];
-    }, (rows) => [for (final row in rows) match(tags[row[0]], row[1], row[2], row[3])]);
-    if (ranked != null) {
-      return ranked..sort(byScore);
     }
 
     final frequencies = <String, int>{};
