@@ -7,6 +7,9 @@
 
 #include "flutter/generated_plugin_registrant.h"
 
+// Flutter 3.44 lacks this API; keep its lower-memory Skia renderer on 3.47 too.
+extern "C" void fl_dart_project_set_enable_impeller(FlDartProject*, gboolean) __attribute__((weak));
+
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
@@ -36,6 +39,9 @@ static void my_application_activate(GApplication* application) {
   gtk_widget_show(GTK_WIDGET(window));
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
+  if (fl_dart_project_set_enable_impeller) {
+    fl_dart_project_set_enable_impeller(project, FALSE);
+  }
   fl_dart_project_set_dart_entrypoint_arguments(project, self->dart_entrypoint_arguments);
 
   FlView* view = fl_view_new(project);

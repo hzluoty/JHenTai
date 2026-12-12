@@ -2,6 +2,8 @@ import 'package:collection/collection.dart';
 import 'package:drift/drift.dart';
 import 'package:jhentai/src/database/database.dart';
 
+part 'tag_count_dao.dart';
+
 class TagDao {
   static Future<List<TagData>> selectTagByNamespaceAndKey(String namespace, String key) async {
     return (appDb.select(appDb.tag)..where((tag) => tag.namespace.equals(namespace) & tag.key.equals(key))).get();
@@ -50,14 +52,16 @@ class TagDao {
     return translations;
   }
 
-  static Future<void> replaceTags(List<TagData> tags) {
-    return appDb.transaction(() async {
-      await appDb.delete(appDb.tag).go();
-      for (final rows in tags.slices(1000)) {
-        await appDb.batch((batch) => batch.insertAll(appDb.tag, rows));
-        // NativeDatabase runs on this isolate; let pending events run between batches.
-        await Future<void>.delayed(Duration.zero);
-      }
-    });
-  }
+  static Future<void> replaceTags(List<TagData> tags) => _replaceTagRows(appDb.tag, tags, 1000);
+}
+
+Future<void> _replaceTagRows<T extends Table, D>(TableInfo<T, D> table, List<Insertable<D>> rows, int batchSize) {
+  return appDb.transaction(() async {
+    await appDb.delete(table).go();
+    for (final batch in rows.slices(batchSize)) {
+      await appDb.batch((b) => b.insertAll(table, batch));
+      // NativeDatabase runs on this isolate; let pending events run between batches.
+      await Future<void>.delayed(Duration.zero);
+    }
+  });
 }

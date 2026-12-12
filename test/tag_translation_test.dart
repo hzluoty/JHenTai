@@ -37,5 +37,10 @@ void main() {
     final tag = GalleryTag(tagData: keys.last);
     await service.translateTagsIfNeeded(LinkedHashMap.of({'group': [tag]}));
     expect(tag.tagData, other);
+
+    final counts = List.generate(201, (i) => TagCountData(namespaceWithKey: 'artist:key$i', count: i));
+    await TagCountDao.replaceTagCount(counts);
+    await expectLater(TagCountDao.replaceTagCount([...counts, counts.first]), throwsA(isA<SqliteException>()));
+    expect(await appDb.select(appDb.tagCount).get(), unorderedEquals(counts));
   });
 }

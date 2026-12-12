@@ -51,7 +51,7 @@ jobs:
             artifact_name: release-iOS
             artifact_path: build/**/*.ipa
           - target: macOS
-            os: macos-latest
+            os: xcode-27
             cache_pod_key: macos-pods
             cache_pod_path: macos/Pods
             cache_pod_restore_keys_hash_file: macos/Podfile.lock
