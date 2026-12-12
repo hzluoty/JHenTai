@@ -20,6 +20,7 @@ import 'package:retry/retry.dart';
 import '../database/database.dart';
 import '../enum/config_enum.dart';
 import '../model/gallery_tag.dart';
+import '../native/compute.dart';
 import 'jh_service.dart';
 import 'log.dart';
 
@@ -105,40 +106,15 @@ class TagTranslationService with JHLifeCircleBeanErrorCatch implements JHLifeCir
 
     /// format
     String json = io.File(savePath).readAsStringSync();
-    Map dataMap = jsonDecode(json);
-    Map head = dataMap['head'] as Map;
-    Map committer = head['committer'] as Map;
-    String newTimeStamp = committer['when'] as String;
-    List dataList = dataMap['data'] as List;
-
+    final parsed = parseTranslations(json, timeStamp.value);
+    final newTimeStamp = parsed.timestamp;
     if (newTimeStamp == timeStamp.value) {
       log.info('Tag translation data is up to date, timestamp: $timeStamp');
       loadingState.value = LoadingState.success;
       io.File(savePath).delete();
       return;
     }
-
-    List<TagData> tagList = [];
-    for (final data in dataList) {
-      String namespace = data['namespace'];
-      Map tags = data['data'] as Map;
-      tags.forEach((key, value) {
-        String _key = key as String;
-        String tagName = RegExp(r'.*>(.+)<.*').firstMatch((value['name']))!.group(1)!;
-        String fullTagName = value['name'];
-        String intro = value['intro'];
-        String links = value['links'];
-        tagList.add(TagData(
-          namespace: namespace,
-          key: _key,
-          translatedNamespace: EHNamespace.findNameSpaceFromDescOrAbbr(namespace)?.chineseDesc,
-          tagName: tagName,
-          fullTagName: fullTagName,
-          intro: intro,
-          links: links,
-        ));
-      });
-    }
+    final tagList = parsed.tags;
 
     /// save
     timeStamp.value = null;
@@ -167,6 +143,51 @@ class TagTranslationService with JHLifeCircleBeanErrorCatch implements JHLifeCir
 
     io.File(savePath).delete();
     log.info('Update tag translation database success, timestamp: $timeStamp');
+  }
+
+  static ({String timestamp, List<TagData> tags}) parseTranslations(String json, String? current) {
+    final native = NativeOp.translations.tryRun(() => json.length > 16 * 1024 * 1024 ? null : [current, json], (result) {
+      final String timestamp = result[0];
+      final tags = <TagData>[
+        for (final row in result[1])
+          TagData(namespace: row[0], key: row[1], tagName: row[2], fullTagName: row[3], intro: row[4], links: row[5],
+              translatedNamespace: EHNamespace.findNameSpaceFromDescOrAbbr(row[0])?.chineseDesc),
+      ];
+      return (timestamp: timestamp, tags: tags);
+    });
+    if (native != null) {
+      return native;
+    }
+    final Map dataMap = jsonDecode(json);
+    final Map head = dataMap['head'] as Map;
+    final Map committer = head['committer'] as Map;
+    final String timestamp = committer['when'] as String;
+    final List dataList = dataMap['data'] as List;
+    if (timestamp == current) {
+      return (timestamp: timestamp, tags: <TagData>[]);
+    }
+    List<TagData> tagList = [];
+    for (final data in dataList) {
+      String namespace = data['namespace'];
+      Map tags = data['data'] as Map;
+      tags.forEach((key, value) {
+        String _key = key as String;
+        String tagName = RegExp(r'.*>(.+)<.*').firstMatch((value['name']))!.group(1)!;
+        String fullTagName = value['name'];
+        String intro = value['intro'];
+        String links = value['links'];
+        tagList.add(TagData(
+          namespace: namespace,
+          key: _key,
+          translatedNamespace: EHNamespace.findNameSpaceFromDescOrAbbr(namespace)?.chineseDesc,
+          tagName: tagName,
+          fullTagName: fullTagName,
+          intro: intro,
+          links: links,
+        ));
+      });
+    }
+    return (timestamp: timestamp, tags: tagList);
   }
 
   /// won't translate keys
@@ -217,6 +238,7 @@ class TagTranslationService with JHLifeCircleBeanErrorCatch implements JHLifeCir
     }
 
     List<TagAutoCompletionMatch> results = [];
+    final seen = <TagData>{};
 
     List<({String? sNamespace, String sKey, int matchStart, int matchEnd})> searchList = matches.map((match) {
       int matchStart = match.start;
@@ -240,63 +262,28 @@ class TagTranslationService with JHLifeCircleBeanErrorCatch implements JHLifeCir
         continue;
       }
 
-      List<TagAutoCompletionMatch> matches = [];
+      List<TagData> tags;
+      List<TagCountData>? counts;
       if (tagSearchOrderOptimizationService.isReady) {
-        List<TagData> tagDatas =
-            sNameSpaceMerged != null ? await TagDao.searchFullTags(sNameSpaceMerged, '%$sKeyMerged%') : await TagDao.searchTags('%$sKeyMerged%');
-        matches = await _markTagDatasByFrequency(searchText, searchList[i].matchStart, searchList[i].matchEnd, sNameSpaceMerged, sKeyMerged, tagDatas);
+        tags = sNameSpaceMerged != null ? await TagDao.searchFullTags(sNameSpaceMerged, '%$sKeyMerged%') : await TagDao.searchTags('%$sKeyMerged%');
+        counts = await TagCountDao.batchSelectTagCount(tags.map((tag) => '${tag.namespace}:${tag.key}').toList());
       } else {
-        List<TagData> tagDatas = sNameSpaceMerged != null
+        tags = sNameSpaceMerged != null
             ? await TagDao.searchFullTagsIncludeIntro(sNameSpaceMerged, '%$sKeyMerged%')
             : await TagDao.searchTagsIncludeIntro('%$sKeyMerged%');
-        matches = await _markTagDatasByScore(searchText, searchList[i].matchStart, searchList[i].matchEnd, sNameSpaceMerged, sKeyMerged, tagDatas);
       }
-
-      matches.removeWhere((match) => results.any((result) => result.tagData == match.tagData));
-      matches.sort((a, b) {
-        return b.score.compareTo(a.score);
-      });
+      final matches = rankTags(searchText, searchList[i].matchStart, searchList[i].matchEnd, sNameSpaceMerged, sKeyMerged, tags, counts, seen);
       results.addAll(matches);
+      seen.addAll(tags);
     }
 
     return limit == null ? results : results.take(limit).toList();
   }
 
-  Future<List<TagAutoCompletionMatch>> _markTagDatasByFrequency(
-      String searchText, int matchStart, int matchEnd, String? sNamespace, String sKey, List<TagData> tagDatas) async {
-    List<String> namespaceWithKeys = tagDatas.map((tag) => '${tag.namespace}:${tag.key}').toList();
-    List<TagCountData> tagCountDatas = await TagCountDao.batchSelectTagCount(namespaceWithKeys);
-
-    Map<TagData, int> tagCountMap = tagDatas.fold({}, (Map<TagData, int> map, tag) {
-      map[tag] = tagCountDatas.firstWhereOrNull((tagCount) => tagCount.namespaceWithKey == '${tag.namespace}:${tag.key}')?.count ?? 0;
-      return map;
-    });
-
-    String firstChar = searchText.characters.skip(matchStart).first;
-    String? operator = firstChar == '-' || firstChar == '~' ? firstChar : null;
-
-    return tagDatas.map((tagData) {
-      int keyIndex = tagData.key.indexOf(sKey.toLowerCase());
-      int tagNameIndex = tagData.tagName?.indexOf(sKey.toLowerCase()) ?? -1;
-      return (
-        searchText: searchText,
-        matchStart: matchStart,
-        matchEnd: matchEnd,
-        tagData: tagData,
-        operator: operator,
-        score: tagCountMap[tagData]!.toDouble(),
-        namespaceMatch: sNamespace != null ? (start: 0, end: tagData.namespace.length) : null,
-        translatedNamespaceMatch: sNamespace != null ? (start: 0, end: tagData.translatedNamespace!.length) : null,
-        keyMatch: keyIndex != -1 ? (start: keyIndex, end: keyIndex + sKey.length) : null,
-        tagNameMatch: tagNameIndex != -1 ? (start: tagNameIndex, end: tagNameIndex + sKey.length) : null
-      );
-    }).toList();
-  }
-
   /// https://github.com/EhTagTranslation/EhSyringe/blob/15a8ec2a8e52d8730099ec2193cf66bb0a2721ca/src/plugin/suggest.ts#L57
-  Future<List<TagAutoCompletionMatch>> _markTagDatasByScore(
-      String searchText, int matchStart, int matchEnd, String? sNamespace, String sKey, List<TagData> tagDatas) async {
-    Map<EHNamespace, double> namespaceScoreMap = {
+  static List<TagAutoCompletionMatch> rankTags(String searchText, int matchStart, int matchEnd, String? sNamespace,
+      String sKey, List<TagData> tags, List<TagCountData>? counts, Set<TagData> seen) {
+    const namespaceScoreMap = <EHNamespace, double>{
       EHNamespace.other: 10,
       EHNamespace.female: 9,
       EHNamespace.male: 8.5,
@@ -311,32 +298,13 @@ class TagTranslationService with JHLifeCircleBeanErrorCatch implements JHLifeCir
       EHNamespace.temp: 0.1,
       EHNamespace.rows: 0,
     };
+    double? weight(TagData tag) => namespaceScoreMap[EHNamespace.findNameSpaceFromDescOrAbbr(tag.namespace)];
+    final firstChar = searchText.characters.skip(matchStart).first;
+    final operator = firstChar == '-' || firstChar == '~' ? firstChar : null;
+    final lower = sKey.toLowerCase();
+    int byScore(TagAutoCompletionMatch a, TagAutoCompletionMatch b) => b.score.compareTo(a.score);
 
-    String firstChar = searchText.characters.skip(matchStart).first;
-    String? operator = firstChar == '-' || firstChar == '~' ? firstChar : null;
-
-    return tagDatas.map((tagData) {
-      double score = 0;
-
-      int keyIndex = tagData.key.indexOf(sKey.toLowerCase());
-      if (keyIndex != -1) {
-        score +=
-            namespaceScoreMap[EHNamespace.findNameSpaceFromDescOrAbbr(tagData.namespace)]! * (sKey.length + 1) / tagData.key.length * (keyIndex == 0 ? 2 : 1);
-      }
-
-      int tagNameIndex = tagData.tagName?.indexOf(sKey) ?? -1;
-      if (tagNameIndex != -1) {
-        score += namespaceScoreMap[EHNamespace.findNameSpaceFromDescOrAbbr(tagData.namespace)]! *
-            (sKey.length + 1) /
-            tagData.tagName!.length *
-            (tagNameIndex == 0 ? 2 : 1);
-      }
-
-      bool introContains = tagData.intro?.contains(sKey.toLowerCase()) ?? false;
-      if (introContains) {
-        score += namespaceScoreMap[EHNamespace.findNameSpaceFromDescOrAbbr(tagData.namespace)]! * (sKey.length + 1) / tagData.intro!.length * 0.5;
-      }
-
+    TagAutoCompletionMatch match(TagData tagData, double score, int keyIndex, int tagNameIndex) {
       return (
         searchText: searchText,
         matchStart: matchStart,
@@ -349,6 +317,48 @@ class TagTranslationService with JHLifeCircleBeanErrorCatch implements JHLifeCir
         keyMatch: keyIndex != -1 ? (start: keyIndex, end: keyIndex + sKey.length) : null,
         tagNameMatch: tagNameIndex != -1 ? (start: tagNameIndex, end: tagNameIndex + sKey.length) : null,
       );
-    }).toList();
+    }
+
+    final ranked = NativeOp.ranking.tryRun(() {
+      if (sNamespace != null && tags.any((tag) => tag.translatedNamespace == null)) {
+        return null;
+      }
+      return [
+        sKey, lower,
+        [for (final tag in tags) [tag.namespace, tag.key, tag.tagName, counts == null ? tag.intro : null, weight(tag), seen.contains(tag)]],
+        counts?.map((c) => [c.namespaceWithKey, c.count]).toList(),
+      ];
+    }, (rows) => [for (final row in rows) match(tags[row[0]], row[1], row[2], row[3])]);
+    if (ranked != null) {
+      return ranked..sort(byScore);
+    }
+
+    final frequencies = <String, int>{};
+    for (final count in counts ?? const <TagCountData>[]) {
+      frequencies.putIfAbsent(count.namespaceWithKey, () => count.count);
+    }
+    final matches = tags.map((tagData) {
+      final keyIndex = tagData.key.indexOf(lower);
+      final tagNameIndex = tagData.tagName?.indexOf(counts == null ? sKey : lower) ?? -1;
+      if (counts != null) {
+        final count = frequencies['${tagData.namespace}:${tagData.key}'] ?? 0;
+        return match(tagData, count.toDouble(), keyIndex, tagNameIndex);
+      }
+      double score = 0;
+      if (keyIndex != -1) {
+        score += weight(tagData)! * (sKey.length + 1) / tagData.key.length * (keyIndex == 0 ? 2 : 1);
+      }
+
+      if (tagNameIndex != -1) {
+        score += weight(tagData)! * (sKey.length + 1) / tagData.tagName!.length * (tagNameIndex == 0 ? 2 : 1);
+      }
+
+      bool introContains = tagData.intro?.contains(lower) ?? false;
+      if (introContains) {
+        score += weight(tagData)! * (sKey.length + 1) / tagData.intro!.length * 0.5;
+      }
+      return match(tagData, score, keyIndex, tagNameIndex);
+    }).where((m) => !seen.contains(m.tagData)).toList();
+    return matches..sort(byScore);
   }
 }

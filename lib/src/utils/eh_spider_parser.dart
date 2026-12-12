@@ -38,6 +38,7 @@ import '../model/archive_unlock_result.dart';
 import '../model/detail_page_info.dart';
 import '../model/gallery.dart';
 import '../model/gallery_metadata.dart';
+import '../native/compute.dart';
 import 'byte_util.dart';
 import 'check_util.dart';
 import '../service/log.dart';
@@ -367,6 +368,30 @@ class EHSpiderParser {
   }
 
   static DetailPageInfo detailPage2RangeAndThumbnails(Headers headers, dynamic data) {
+    final native = NativeOp.thumbnails.tryRun(() => data as String, (row) {
+      final bool modern = row[5];
+      final thumbnails = <GalleryThumbnail>[];
+      for (final thumb in row[6]) {
+        String url = thumb['url'];
+        if (modern && url.startsWith('/')) {
+          final page = GalleryImagePageUrl.parse(thumb['href']);
+          url = (page.isEH ? EHConsts.EHIndex : EHConsts.EXIndex) + url;
+        }
+        thumbnails.add(GalleryThumbnail(
+          href: thumb['href'],
+          thumbUrl: url,
+          isLarge: thumb['offset'] == null,
+          thumbWidth: thumb['width'],
+          thumbHeight: thumb['height'],
+          offSet: thumb['offset'],
+          originImageHash: thumb['hash'],
+        ));
+      }
+      return DetailPageInfo(imageNoFrom: row[0], imageNoTo: row[1], imageCount: row[2], currentPageNo: row[3], pageCount: row[4], thumbnails: thumbnails);
+    });
+    if (native != null) {
+      return native;
+    }
     Document document = parse(data as String);
 
     /// eg1. Showing 161 - 200 of 1,034 images
@@ -578,6 +603,18 @@ class EHSpiderParser {
 
   static GalleryImage imagePage2GalleryImage(Headers headers, dynamic data) {
     String html = data as String;
+    final native = NativeOp.image.tryRun(() => html, (row) {
+      if (row[0] == EHConsts.EH509ImageUrl || row[0] == EHConsts.EX509ImageUrl) {
+        return null;
+      }
+      return GalleryImage(
+        url: row[0], width: row[1], height: row[2], imageHash: row[3],
+        originalImageUrl: row[4], originalImageWidth: row[5], originalImageHeight: row[6], reloadKey: row[7],
+      );
+    });
+    if (native != null) {
+      return native;
+    }
     Document document = parse(html);
     Element? img = document.querySelector('#img');
     if (img == null && document.querySelector('#pane_images') != null) {

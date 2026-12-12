@@ -16,6 +16,7 @@ import '../../database/database.dart';
 import '../../mixin/update_global_gallery_status_logic_mixin.dart';
 import '../../model/gallery_image.dart';
 import '../../model/read_page_info.dart';
+import '../../native/compute.dart';
 import '../../routes/routes.dart';
 import '../../service/archive_download_service.dart';
 import '../../service/gallery_download/download_path_resolver.dart';
@@ -196,44 +197,31 @@ class DownloadSearchLogic extends GetxController with UpdateGlobalGalleryStatusL
         return false;
       }).toList();
     } else {
-      state.galleries = galleries.where((g) {
-        if (g.title.contains(value)) {
-          return true;
-        }
-        if (!isEmptyOrNull(g.uploader) && g.uploader!.contains(value)) {
-          return true;
-        }
-        for (TagData tagData in g.tags) {
-          if ('${tagData.namespace}:${tagData.key}'.contains(value)) {
-            return true;
-          }
-          if (tagData.translatedNamespace != null && tagData.tagName != null && '${tagData.translatedNamespace}:${tagData.tagName}'.contains(value)) {
-            return true;
-          }
-        }
-        return false;
-      }).toList();
-      state.archives = archives.where((a) {
-        if (a.title.contains(value)) {
-          return true;
-        }
-        if (!isEmptyOrNull(a.uploader) && a.uploader!.contains(value)) {
-          return true;
-        }
-        for (TagData tagData in a.tags) {
-          if ('${tagData.namespace}:${tagData.key}'.contains(value)) {
-            return true;
-          }
-          if (tagData.translatedNamespace != null && tagData.tagName != null && '${tagData.translatedNamespace}:${tagData.tagName}'.contains(value)) {
-            return true;
-          }
-        }
-        return false;
-      }).toList();
+      state.galleries = searchText(galleries, value, (g) => (g.title, g.uploader, g.tags));
+      state.archives = searchText(archives, value, (a) => (a.title, a.uploader, a.tags));
     }
 
     loadingState = LoadingState.success;
     updateSafely([loadingStateId, bodyId]);
+  }
+
+  static List<T> searchText<T>(List<T> items, String query, (String, String?, List<TagData>) Function(T) fields) {
+    Iterable<String> searchable(T item) sync* {
+      final (title, uploader, tags) = fields(item);
+      yield title;
+      if (!isEmptyOrNull(uploader)) {
+        yield uploader!;
+      }
+      for (final tag in tags) {
+        yield '${tag.namespace}:${tag.key}';
+        if (tag.translatedNamespace != null && tag.tagName != null) {
+          yield '${tag.translatedNamespace}:${tag.tagName}';
+        }
+      }
+    }
+
+    return NativeOp.search.select(items, () => [query, [for (final item in items) searchable(item).toList()]]) ??
+        items.where((item) => searchable(item).any((field) => field.contains(query))).toList();
   }
 
   Future<void> toggleSearchType() async {

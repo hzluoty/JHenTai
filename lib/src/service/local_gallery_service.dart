@@ -66,8 +66,8 @@ class LocalGalleryService extends GetxController with GridBasePageServiceMixin, 
   }
 
   List<GalleryImage> getGalleryImages(LocalGallery gallery) {
-    List<File> imageFiles = Directory(gallery.path).listSync().whereType<File>().where((image) => FileUtil.isImageExtension(image.path)).toList()
-      ..sort(FileUtil.naturalCompareFile);
+    List<File> imageFiles = Directory(gallery.path).listSync().whereType<File>().where((image) => FileUtil.isImageExtension(image.path)).toList();
+    FileUtil.sortFiles(imageFiles);
 
     return imageFiles
         .map(
@@ -114,9 +114,9 @@ class LocalGalleryService extends GetxController with GridBasePageServiceMixin, 
       log.error('_loadGalleriesFromDisk failed, path: ${downloadSetting.extraGalleryScanPath}', error, stackTrace);
       return [];
     }).whenComplete(() {
-      allGalleries.sort((a, b) => FileUtil.naturalCompare(a.title, b.title));
+      FileUtil.sortNaturally(allGalleries, (g) => g.title);
       for (List<LocalGallery> dirs in path2GalleryDir.values) {
-        dirs.sort((a, b) => FileUtil.naturalCompare(a.title, b.title));
+        FileUtil.sortNaturally(dirs, (g) => g.title);
       }
     });
   }
@@ -170,7 +170,7 @@ class LocalGalleryService extends GetxController with GridBasePageServiceMixin, 
                   if (subResult.isLegalGalleryDir || subResult.isLegalNestedGalleryDir) {
                     result.isLegalNestedGalleryDir = true;
                     (path2SubDir[parentPath] ??= []).addIfNotExists(directory.path);
-                    path2SubDir[parentPath]!.sort((a, b) => FileUtil.naturalCompare(basenameWithoutExtension(a), basenameWithoutExtension(b)));
+                    FileUtil.sortNaturally(path2SubDir[parentPath]!, basenameWithoutExtension);
                   }
                 }),
               );
@@ -178,7 +178,7 @@ class LocalGalleryService extends GetxController with GridBasePageServiceMixin, 
           },
           onDone: () {
             if (result.isLegalGalleryDir) {
-              images.sort(FileUtil.naturalCompareFile);
+              FileUtil.sortFiles(images);
               _initGalleryInfoInMemory(directory, images[0], parentPath);
             }
 

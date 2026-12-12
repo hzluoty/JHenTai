@@ -554,7 +554,7 @@ class ArchiveDownloadService extends GetxController with GridBasePageServiceMixi
 
     return directory.list().toList().then((files) {
       List<File> imageFiles = files.whereType<File>().where((file) => FileUtil.isImageExtension(file.path)).toList();
-      imageFiles.sort(FileUtil.naturalCompareFile);
+      FileUtil.sortFiles(imageFiles);
       return imageFiles;
     }).then((imageFiles) {
       return imageFiles

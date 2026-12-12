@@ -18,6 +18,7 @@ import 'package:jhentai/src/widget/loading_state_indicator.dart';
 import 'package:path/path.dart';
 import 'package:retry/retry.dart';
 
+import '../native/compute.dart';
 import '../utils/byte_util.dart';
 import 'jh_service.dart';
 import 'local_config_service.dart';
@@ -118,13 +119,42 @@ class TagSearchOrderOptimizationService with JHLifeCircleBeanErrorCatch implemen
 
     log.info('Fetch tag order optimization data from github success');
 
-    List<int> bytes = await extractGZipArchive(savePath);
-    if (bytes.isEmpty) {
-      log.error('Extract tag order optimization data failed');
+    final tagCountData = await readCounts(savePath);
+    if (tagCountData == null) {
       toast('internalError'.tr);
       loadingState.value = LoadingState.error;
       await localConfigService.write(configKey: ConfigEnum.tagSearchOrderOptimizationServiceLoadingState, value: loadingState.value.index.toString());
       return;
+    }
+    version.value = null;
+    await TagCountDao.replaceTagCount(tagCountData);
+    version.value = tag;
+
+    loadingState.value = LoadingState.success;
+
+    await localConfigService.write(configKey: ConfigEnum.tagSearchOrderOptimizationServiceLoadingState, value: loadingState.value.index.toString());
+    await localConfigService.write(configKey: ConfigEnum.tagSearchOrderOptimizationServiceVersion, value: tag);
+
+    File(savePath).delete().ignore();
+    log.info('Refresh tag order optimization data success');
+  }
+
+  static List<TagCountData>? nativeCounts(String path) => NativeOp.counts.tryRun(
+        () => File(path).readAsBytesSync(),
+        (rows) => [for (final row in rows) TagCountData(namespaceWithKey: row[0], count: row[1])],
+      );
+
+  static Future<List<TagCountData>?> readCounts(String savePath) async {
+    if (NativeOp.available) {
+      final counts = await compute(nativeCounts, savePath);
+      if (counts != null) {
+        return counts;
+      }
+    }
+    List<int> bytes = await extractGZipArchive(savePath);
+    if (bytes.isEmpty) {
+      log.error('Extract tag order optimization data failed');
+      return null;
     }
 
     List<List<dynamic>> rows;
@@ -138,33 +168,15 @@ class TagSearchOrderOptimizationService with JHLifeCircleBeanErrorCatch implemen
       );
     } on Exception catch (e) {
       log.error('Parse tag order optimization data failed', e);
-      toast('internalError'.tr);
-      loadingState.value = LoadingState.error;
-      await localConfigService.write(configKey: ConfigEnum.tagSearchOrderOptimizationServiceLoadingState, value: loadingState.value.index.toString());
-      return;
+      return null;
     }
 
     if (rows.length < 2) {
       log.error('Parse tag order optimization data failed, rows length: ${rows.length}');
-      toast('internalError'.tr);
-      loadingState.value = LoadingState.error;
-      await localConfigService.write(configKey: ConfigEnum.tagSearchOrderOptimizationServiceLoadingState, value: loadingState.value.index.toString());
-      return;
+      return null;
     }
 
-    List<TagCountData> tagCountData =
-        rows.skip(1).where((row) => row[1] >= 5).map((row) => TagCountData(namespaceWithKey: (row[0] as String).replaceAll('"', ''), count: row[1])).toList();
-    version.value = null;
-    await TagCountDao.replaceTagCount(tagCountData);
-    version.value = tag;
-
-    loadingState.value = LoadingState.success;
-
-    await localConfigService.write(configKey: ConfigEnum.tagSearchOrderOptimizationServiceLoadingState, value: loadingState.value.index.toString());
-    await localConfigService.write(configKey: ConfigEnum.tagSearchOrderOptimizationServiceVersion, value: tag);
-
-    File(savePath).delete().ignore();
-    log.info('Refresh tag order optimization data success');
+    return rows.skip(1).where((row) => row[1] >= 5).map((row) => TagCountData(namespaceWithKey: (row[0] as String).replaceAll('"', ''), count: row[1])).toList();
   }
 
   Future<List<TagCountData>> batchSelectTagCount(List<String> namespaceWithKeys) {

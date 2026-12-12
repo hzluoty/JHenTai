@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart';
 
+import '../native/compute.dart';
+
 class FileUtil {
   static final RegExp _galleryPathPattern = RegExp(r'\d+ - .*');
   static final RegExp _archivePathPattern = RegExp(r'Archive - \d+ - .*');
@@ -21,8 +23,24 @@ class FileUtil {
     return basename(file.path) == '.nomedia' || _galleryPathPattern.hasMatch(file.parent.path) || _archivePathPattern.hasMatch(file.parent.path);
   }
 
-  static int naturalCompareFile(File aFile, File bFile) {
-    return naturalCompare(basenameWithoutExtension(aFile.path), basenameWithoutExtension(bFile.path));
+  static void sortFiles(List<File> files) => sortNaturally(files, (file) => basenameWithoutExtension(file.path));
+
+  static void sortNaturally<T>(List<T> items, String Function(T) key) {
+    if (items.length < 2) {
+      return;
+    }
+    final sorted = NativeOp.natural.tryRun(() => items.map(key).toList(), (rows) {
+      final order = (rows as List).cast<int>();
+      if (order.length != items.length || order.toSet().length != items.length) {
+        throw const FormatException('Invalid native permutation');
+      }
+      return order.map((i) => items[i]).toList();
+    });
+    if (sorted != null) {
+      items.setAll(0, sorted);
+    } else {
+      items.sort((a, b) => naturalCompare(key(a), key(b)));
+    }
   }
 
   static int naturalCompare(String a, String b) {

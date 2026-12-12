@@ -7,6 +7,7 @@ import 'package:jhentai/src/model/gallery.dart';
 
 import '../model/gallery_comment.dart';
 import '../model/gallery_tag.dart';
+import '../native/compute.dart';
 import 'jh_service.dart';
 import 'log.dart';
 
@@ -211,30 +212,10 @@ class LocalBlockRuleService with JHLifeCircleBeanErrorCatch implements JHLifeCir
               ))
           .groupListsBy((rule) => rule.groupId!);
 
-      groupedRules.forEach((groupId, rules) {
-        results.removeWhere((item) {
-          bool hit = true;
-          for (LocalBlockRule rule in rules) {
-            LocalBlockRuleHandler handler = getHandlerByRule(rule);
-            hit = hit && handler.executeRule(item, rule);
-          }
-          return hit;
-        });
-      });
-
-      for (ExtraBlockRuleProvider provider in extraBlockRuleProviders) {
+      applyRuleGroups(results, groupedRules.values);
+      for (final provider in extraBlockRuleProviders) {
         if (provider.target == targetEnum) {
-          Map<String, List<LocalBlockRule>> extraGroupedRules = provider.extraGroupedRules;
-          extraGroupedRules.forEach((groupId, rules) {
-            results.removeWhere((item) {
-              bool hit = true;
-              for (LocalBlockRule rule in rules) {
-                LocalBlockRuleHandler handler = getHandlerByRule(rule);
-                hit = hit && handler.executeRule(item, rule);
-              }
-              return hit;
-            });
-          });
+          applyRuleGroups(results, provider.extraGroupedRules.values);
         }
       }
     } catch (e) {
@@ -242,6 +223,47 @@ class LocalBlockRuleService with JHLifeCircleBeanErrorCatch implements JHLifeCir
     }
 
     return results;
+  }
+
+  void applyRuleGroups<T>(List<T> items, Iterable<List<LocalBlockRule>> groups) {
+    if (items.isEmpty || groups.isEmpty) {
+      return;
+    }
+    final visible = NativeOp.unblocked.select(items, () {
+      final getters = <AttributeGetter>[];
+      final columns = <LocalBlockAttributeEnum, int>{};
+      final rules = <List<Object>>[];
+      for (final group in groups) {
+        final batch = <Object>[];
+        for (final rule in group) {
+          if (rule.pattern == LocalBlockPatternEnum.regex || !rule.pattern.attributes.contains(rule.attribute)) {
+            return null;
+          }
+          final column = columns.putIfAbsent(rule.attribute, () {
+            getters.add(getHandlerByRule(rule) as AttributeGetter);
+            return getters.length - 1;
+          });
+          final expression = rule.attribute == LocalBlockAttributeEnum.score ? double.parse(rule.expression) : rule.expression;
+          batch.add([column, rule.pattern.name, expression]);
+        }
+        rules.add(batch);
+      }
+      return [rules, [for (final item in items) [for (final getter in getters) getter.getItemAttributes(item)]]];
+    });
+    if (visible != null) {
+      items..clear()..addAll(visible);
+      return;
+    }
+    for (final rules in groups) {
+      items.removeWhere((item) {
+        bool hit = true;
+        for (final rule in rules) {
+          final handler = getHandlerByRule(rule);
+          hit = hit && handler.executeRule(item, rule);
+        }
+        return hit;
+      });
+    }
   }
 }
 
