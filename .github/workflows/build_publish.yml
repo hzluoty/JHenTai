@@ -139,7 +139,7 @@ jobs:
           else
             flutter pub get --enforce-lockfile
           fi
-      - name: Analyze tag translation on both pinned Flutter SDKs
+      - name: Analyze tag translation
         if: matrix.target == 'macOS' || matrix.target == 'Linux-x64-deb'
         run: >-
           dart analyze lib/src/service/tag_translation_service.dart lib/src/service/tag_search_order_service.dart

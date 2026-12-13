@@ -41,6 +41,7 @@ class TagDao {
     return (appDb.select(appDb.tag)..where((tag) => tag.key.like(pattern) | tag.tagName.like(pattern) | tag.intro.like(pattern))).get();
   }
 
+  // Use idx_key for the batch query, then match the exact (namespace, key) pair.
   static Future<Map<(String, String), TagData>> translationsForKeys(Iterable<String> keys) async {
     final translations = <(String, String), TagData>{};
     for (final batch in keys.toSet().slices(200)) {
@@ -60,7 +61,7 @@ Future<void> _replaceTagRows<T extends Table, D>(TableInfo<T, D> table, List<Ins
     await appDb.delete(table).go();
     for (final batch in rows.slices(batchSize)) {
       await appDb.batch((b) => b.insertAll(table, batch));
-      // NativeDatabase runs on this isolate; yield to the event queue, not just microtasks.
+      // Yield between batches so a large import does not block the event queue for the whole transaction.
       await Future<void>.delayed(Duration.zero);
     }
   });
