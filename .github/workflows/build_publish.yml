@@ -51,7 +51,7 @@ jobs:
             artifact_name: release-iOS
             artifact_path: build/**/*.ipa
           - target: macOS
-            os: xcode-27
+            os: macos-26
             cache_pod_key: macos-pods
             cache_pod_path: macos/Pods
             cache_pod_restore_keys_hash_file: macos/Podfile.lock
@@ -62,7 +62,8 @@ jobs:
       arch: ${{ steps.get_version.outputs.arch}}
     runs-on: ${{ matrix.os }}
     env:
-      FLUTTER_VERSION: 3.47.9
+      # Flutter 3.47 requires macOS 12; keep 10.15 support on the desktop build.
+      FLUTTER_VERSION: ${{ matrix.target == 'macOS' && '3.44.8' || '3.47.9' }}
     steps:
       # Checkout branch
       - name: Checkout
@@ -123,9 +124,21 @@ jobs:
           cache: gradle
       # Flutter Pub Get
       - name: Flutter Pub Get
+        shell: bash
         run: |
           git config --global core.longpaths true
-          flutter pub get --enforce-lockfile
+          if [ "${{ matrix.target }}" = macOS ]; then
+            # Only the five packages pinned by Flutter 3.44 may differ from pubspec.lock.
+            flutter pub get
+            ruby -ryaml -e '
+              def locked(text)
+                pins = %w[intl matcher meta test_api vector_math]
+                YAML.safe_load(text).fetch("packages").reject { |name, _| pins.include?(name) }
+              end
+              abort "Unexpected macOS dependency change" unless locked(File.read("pubspec.lock")) == locked(`git show HEAD:pubspec.lock`)'
+          else
+            flutter pub get --enforce-lockfile
+          fi
       # Xcodebuild
       - name: Build Xcode
         if: matrix.target == 'iOS' || matrix.target == 'macOS'
@@ -208,7 +221,7 @@ jobs:
         run: |
           flutter precache --ios
           cd ios
-          pod update
+          pod install
           cd ..
           flutter build ios -t lib/src/main.dart --release --no-codesign --dart-define=JH_RUST=true
           sh thin-payload.sh build/ios/iphoneos/*.app
@@ -224,7 +237,7 @@ jobs:
         run: |
           flutter precache --macos
           cd macos
-          pod update
+          pod install
           cd ..
           sh dmg.sh --dart-define=JH_RUST=true
           binary=build/macos/Build/Products/Release/jhentai.app/Contents/MacOS/jhentai
