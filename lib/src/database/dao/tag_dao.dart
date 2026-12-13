@@ -60,7 +60,7 @@ Future<void> _replaceTagRows<T extends Table, D>(TableInfo<T, D> table, List<Ins
     await appDb.delete(table).go();
     for (final batch in rows.slices(batchSize)) {
       await appDb.batch((b) => b.insertAll(table, batch));
-      // NativeDatabase runs on this isolate; let pending events run between batches.
+      // NativeDatabase runs on this isolate; yield to the event queue, not just microtasks.
       await Future<void>.delayed(Duration.zero);
     }
   });

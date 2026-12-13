@@ -26,7 +26,8 @@ void main() {
     const other = TagData(namespace: 'group', key: 'key0', tagName: 'other');
     const missing = TagData(namespace: 'other', key: 'key0', tagName: 'original');
     const abbreviated = TagData(namespace: 'a', key: 'key0');
-    await TagDao.replaceTags([...rows, other]);
+    const english = TagData(namespace: 'language', key: 'english', tagName: '英语');
+    await TagDao.replaceTags([...rows, other, english]);
     await expectLater(TagDao.replaceTags([...rows, rows.first]), throwsA(isA<SqliteException>()));
 
     final service = TagTranslationService()..timeStamp.value = 'ready';
@@ -35,8 +36,22 @@ void main() {
     final translated = await service.translateTagDatasIfNeeded([...keys, missing, abbreviated, keys.first]);
     expect(translated, [...rows.reversed, missing, abbreviated, rows.last]);
     final tag = GalleryTag(tagData: keys.last);
-    await service.translateTagsIfNeeded(LinkedHashMap.of({'group': [tag]}));
+    final artist = GalleryTag(tagData: abbreviated);
+    final language = GalleryTag(tagData: const TagData(namespace: 'language', key: 'english'));
+    const temp = TagData(namespace: 'temp', key: 'key0');
+    final unknown = GalleryTag(tagData: temp);
+    final groups = LinkedHashMap.of({
+      'group': [tag],
+      'a': [artist],
+      'language': [language],
+      'temp': [unknown],
+    });
+    await service.translateTagsIfNeeded(groups);
+    expect(groups.keys, ['group', 'a', 'language', 'temp']);
     expect(tag.tagData, other);
+    expect(artist.tagData, rows.first);
+    expect(language.tagData, english);
+    expect(unknown.tagData, same(temp));
 
     final counts = List.generate(201, (i) => TagCountData(namespaceWithKey: 'artist:key$i', count: i));
     await TagCountDao.replaceTagCount(counts);

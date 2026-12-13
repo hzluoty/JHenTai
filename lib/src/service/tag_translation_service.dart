@@ -179,8 +179,9 @@ class TagTranslationService with JHLifeCircleBeanErrorCatch implements JHLifeCir
 
     final translations = await TagDao.translationsForKeys(tags.values.expand((group) => group).map((tag) => tag.tagData.key));
     tags.forEach((namespace, group) {
+      final name = EHNamespace.findNameSpaceFromDescOrAbbr(namespace)?.desc ?? namespace;
       for (final tag in group) {
-        tag.tagData = translations[(namespace, tag.tagData.key)] ?? tag.tagData;
+        tag.tagData = translations[(name, tag.tagData.key)] ?? tag.tagData;
       }
     });
   }
