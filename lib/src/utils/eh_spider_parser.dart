@@ -363,30 +363,13 @@ class EHSpiderParser {
   }
 
   static List<GalleryThumbnail> detailPage2Thumbnails(Headers headers, dynamic data) {
-    Document document = parse(data as String);
-    return _detailPageDocument2Thumbnails(document);
+    final html = data as String;
+    return NativeOp.thumbnailList.tryRun(() => html, (row) => _decodeThumbnails(row[0], row[1])) ?? _detailPageDocument2Thumbnails(parse(html));
   }
 
   static DetailPageInfo detailPage2RangeAndThumbnails(Headers headers, dynamic data) {
     final native = NativeOp.thumbnails.tryRun(() => data as String, (row) {
-      final bool modern = row[5];
-      final thumbnails = <GalleryThumbnail>[];
-      for (final thumb in row[6]) {
-        String url = thumb['url'];
-        if (modern && url.startsWith('/')) {
-          final page = GalleryImagePageUrl.parse(thumb['href']);
-          url = (page.isEH ? EHConsts.EHIndex : EHConsts.EXIndex) + url;
-        }
-        thumbnails.add(GalleryThumbnail(
-          href: thumb['href'],
-          thumbUrl: url,
-          isLarge: thumb['offset'] == null,
-          thumbWidth: thumb['width'],
-          thumbHeight: thumb['height'],
-          offSet: thumb['offset'],
-          originImageHash: thumb['hash'],
-        ));
-      }
+      final thumbnails = _decodeThumbnails(row[5], row[6]);
       return DetailPageInfo(imageNoFrom: row[0], imageNoTo: row[1], imageCount: row[2], currentPageNo: row[3], pageCount: row[4], thumbnails: thumbnails);
     });
     if (native != null) {
@@ -406,6 +389,27 @@ class EHSpiderParser {
       pageCount: _detailPageDocument2ThumbnailsPageCount(document),
       thumbnails: _detailPageDocument2Thumbnails(document),
     );
+  }
+
+  static List<GalleryThumbnail> _decodeThumbnails(bool modern, List rows) {
+    final thumbnails = <GalleryThumbnail>[];
+    for (final thumb in rows) {
+      String url = thumb['url'];
+      if (modern && url.startsWith('/')) {
+        final page = GalleryImagePageUrl.parse(thumb['href']);
+        url = (page.isEH ? EHConsts.EHIndex : EHConsts.EXIndex) + url;
+      }
+      thumbnails.add(GalleryThumbnail(
+        href: thumb['href'],
+        thumbUrl: url,
+        isLarge: thumb['offset'] == null,
+        thumbWidth: thumb['width'],
+        thumbHeight: thumb['height'],
+        offSet: thumb['offset'],
+        originImageHash: thumb['hash'],
+      ));
+    }
+    return thumbnails;
   }
 
   static List<GalleryThumbnail> _detailPageDocument2Thumbnails(Document document) {

@@ -250,16 +250,32 @@ void main() {
     expectOutcome(NativeOutcome.rejected);
     expect(thumb.offSet, double.infinity);
     expect(thumb.isLarge, isFalse);
-    for (final body in [
-      '<div id="gdt" class="gt200"><a href="$href"><div style="$style" data-orghash="hash"></div></a></div>',
-      '<div id="gdt"><div class="gdtm"><div style="$style"><a href="$href"></a></div></div></div>',
-      '<div id="gdt"><div class="gdtl"><a href="$href"><img src="x-1-45-60-a"></a></div></div>',
+    expect(EHSpiderParser.detailPage2Thumbnails(Headers(), invalid).single, thumb);
+    expectOutcome(NativeOutcome.rejected);
+    for (final (body, url, offset, hash) in [
+      ('<div id="gdt" class="gt200"><a href="$href"><div style="$style" data-orghash="hash"></div></a></div>', 'https://e-hentai.org/x', 20.0, 'hash'),
+      ('<div id="gdt"><div class="gdtm"><div style="$style"><a href="$href"></a></div></div></div>', '/x', 20.0, null),
+      ('<div id="gdt"><div class="gdtl"><a href="$href"><img src="x-1-45-60-a"></a></div></div>', 'x-1-45-60-a', null, null),
     ]) {
       final html = prefix + body;
       final page = EHSpiderParser.detailPage2RangeAndThumbnails(Headers(), html);
       expectOutcome();
       expect([page.imageNoFrom, page.imageNoTo, page.imageCount, page.currentPageNo, page.pageCount], [40, 40, 1003, 2, 26]);
       expect(page.thumbnails, EHSpiderParser.detailPage2Thumbnails(Headers(), html));
+      expectOutcome();
+      final standalone = EHSpiderParser.detailPage2Thumbnails(Headers(), body).single;
+      expectOutcome();
+      expect(standalone, page.thumbnails.single);
+      expect([standalone.href, standalone.thumbUrl, standalone.thumbWidth, standalone.thumbHeight, standalone.offSet, standalone.isLarge, standalone.originImageHash],
+          [href, url, 45.0, 60.0, offset, offset == null, hash]);
     }
+  });
+
+  test('standalone thumbnails replay ambiguous class whitespace with Dart semantics', () {
+    const html = '<div id="gdt"><div class="gdtl\tother"><a href="page"><img src="x-1-45-60-a"></a></div></div>';
+    expect(EHSpiderParser.detailPage2Thumbnails(Headers(), html), isEmpty);
+    expectOutcome(NativeOutcome.rejected);
+    expect(EHSpiderParser.detailPage2Thumbnails(Headers(), html.replaceFirst('\tother', '\u00a0')).single.href, 'page');
+    expectOutcome(NativeOutcome.rejected);
   });
 }

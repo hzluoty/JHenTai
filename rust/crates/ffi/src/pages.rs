@@ -161,6 +161,24 @@ pub fn thumbnails(input: &[u8]) -> Option<Vec<u8>> {
             pages = a.text().collect::<String>().trim().parse().ok()?;
         }
     }
+    let (modern, thumbs) = thumbnail_rows(&doc)?;
+    serde_json::to_vec(&(from, to, count, current, pages, modern, thumbs)).ok()
+}
+
+pub fn thumbnail_list(input: &[u8]) -> Option<Vec<u8>> {
+    let doc = document(input)?;
+    // Dart splits classes on spaces and trims each token; scraper splits on ASCII whitespace.
+    if doc
+        .select(selector!("#gdt, #gdt > [class]"))
+        .filter_map(|el| el.attr("class"))
+        .any(|s| !s.is_ascii() || s.bytes().any(|b| b.is_ascii_control()))
+    {
+        return None;
+    }
+    serde_json::to_vec(&thumbnail_rows(&doc)?).ok()
+}
+
+fn thumbnail_rows(doc: &Html) -> Option<(bool, Vec<Thumbnail<'_>>)> {
     let root = doc.select(selector!("#gdt")).next()?;
     let modern = root.value().classes().next().is_some();
     let thumbs = if modern {
@@ -179,12 +197,24 @@ pub fn thumbnails(input: &[u8]) -> Option<Vec<u8>> {
                 .collect::<Option<Vec<_>>>()?
         }
     };
-    serde_json::to_vec(&(from, to, count, current, pages, modern, thumbs)).ok()
+    Some((modern, thumbs))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standalone_thumbnails_need_no_pagination() {
+        let html = br#""<div id=gdt class=gt200><a href=x><div style='background:url(y)'></div></a></div>""#;
+        assert!(thumbnails(html).is_none());
+        let rows: serde_json::Value =
+            serde_json::from_slice(&thumbnail_list(html).unwrap()).unwrap();
+        assert_eq!(rows[1][0]["url"], "y");
+        assert!(
+            thumbnail_list(br#""<div id=gdt><div class='gdtm\tother'></div></div>""#).is_none()
+        );
+    }
 
     #[test]
     fn incomplete_pages_are_replayed_by_dart() {

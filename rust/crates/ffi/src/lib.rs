@@ -18,6 +18,7 @@ fn compute(op: u32, input: &[u8]) -> Option<Vec<u8>> {
         4 => pages::thumbnails(input),
         6 => import::counts(input),
         8 => filter::unblocked(input),
+        9 => pages::thumbnail_list(input),
         _ => None,
     }
 }

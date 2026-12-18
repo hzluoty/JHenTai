@@ -37,7 +37,8 @@ enum NativeOp {
   image(3),
   thumbnails(4),
   counts(6),
-  unblocked(8);
+  unblocked(8),
+  thumbnailList(9);
 
   const NativeOp(this.code);
   final int code;
